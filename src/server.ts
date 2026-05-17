@@ -5,10 +5,8 @@ import express, {
 } from "express";
 import { validate } from "./middlewares/validate";
 import z from "zod";
-import * as bcrypt from "bcrypt";
-import { createExchangeStore, type TUser } from "./store";
+import { createExchangeStore } from "./store";
 import { requireAuth } from "./middlewares/requireAuth";
-import { createToken } from "./utils/auth";
 import { createEngine } from "./services/exchange-engine";
 import { createControllers } from "./controllers";
 import { createRoutes } from "./routes";
@@ -25,35 +23,6 @@ const routes = createRoutes(controllers);
 app.use(routes.auth.authRouter);
 app.use(routes.engine.engineRouter);
 
-const CreateOrderSchema = z.object({
-  price: z.coerce.number().positive(),
-  qty: z.coerce.number().positive(),
-  equity: z.coerce.number().positive(),
-  type: z.enum(["LONG", "SHORT"]),
-  market: z.string().trim().min(1),
-});
-type TCreateOrderSchema = z.infer<typeof CreateOrderSchema>;
-app.post(
-  "/order",
-  requireAuth,
-  validate("body", CreateOrderSchema),
-  (req: Request, res: Response) => {
-    /**
-     * steps
-     * check user bal, throw if less
-     * order matching (similar to spot)
-     * Settlement would be different to spot, on order being matched,
-     *  fill is generated
-     *  respective positions are opened - long and short both
-     *  balance are locked to the tune of the margin needed to support the levarage the user selected for their resp positions
-     *  order record is created and pushed
-     *
-     * consider margin reqs - isolated and cross
-     * order matching should trigger update on lastTradedPrice on the orderbook for that asset
-     *
-     */
-  },
-);
 app.delete("/order", (req, res) => {
   // is it for cancelling bids / asks in the orderbook or cancelling / closing open position or both
   // from the datastructure it feels that cancelling the order adjusts the positions

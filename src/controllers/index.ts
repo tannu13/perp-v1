@@ -9,6 +9,7 @@ export const createControllers = (engine: TEngine) => {
     signup: authC.signup,
     signin: authC.signin,
     onramp: engineC.onramp,
+    createOrder: engineC.createOrder,
   };
 };
 

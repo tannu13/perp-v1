@@ -174,6 +174,7 @@ type TOrderbook = {
   asks: Record<string, TBid>;
   lastTradedPrice: number;
   indexPrice: number;
+  allowedLeverage: number;
 };
 type TOrderbooks = Record<string, TOrderbook>;
 
@@ -213,34 +214,39 @@ export type TStore = {
   fills: TFill[];
   totalSystemDeposits: number;
   lastUserId: number;
+  lastOrderId: number;
 };
 
-const SUPPORTED_ASSETS = [
-  {
+const SUPPORTED_ASSETS = {
+  SOL: {
     asset: "SOL",
     lastTradedPrice: 90,
-    indexPrice: 90.01,
+    indexPrice: 85,
+    allowedLeverage: 10,
   },
-  {
+  ETH: {
     asset: "ETH",
     lastTradedPrice: 1900,
-    indexPrice: 1899.9,
+    indexPrice: 1850,
+    allowedLeverage: 3,
   },
-  {
+  BTC: {
     asset: "BTC",
     lastTradedPrice: 5000,
-    indexPrice: 4998.9,
+    indexPrice: 4930,
+    allowedLeverage: 8,
   },
-];
+};
 
 export function createExchangeStore(): TStore {
   const orderbooks: TOrderbooks = {};
-  SUPPORTED_ASSETS.forEach((obj) => {
+  Object.entries(SUPPORTED_ASSETS).forEach(([asset, obj]) => {
     orderbooks[obj.asset] = {
       bids: {},
       asks: {},
       lastTradedPrice: obj.lastTradedPrice,
       indexPrice: obj.indexPrice,
+      allowedLeverage: obj.allowedLeverage,
     };
   });
   const users: TUser[] = [];
@@ -275,5 +281,6 @@ export function createExchangeStore(): TStore {
     fills: [],
     totalSystemDeposits: 0,
     lastUserId: 2,
+    lastOrderId: 0,
   };
 }

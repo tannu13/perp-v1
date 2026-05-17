@@ -1,8 +1,7 @@
 import { Router } from "express";
 import { validate } from "../middlewares/validate";
 import type { TController } from "../controllers";
-import { UserSchema } from "../types/auth-schema";
-import { OnrampSchema } from "../types/engine-schema";
+import { CreateOrderSchema, OnrampSchema } from "../types/engine-schema";
 import { requireAuth } from "../middlewares/requireAuth";
 
 const createEngineRoutes = (controller: TController) => {
@@ -13,6 +12,13 @@ const createEngineRoutes = (controller: TController) => {
     requireAuth,
     validate("body", OnrampSchema),
     controller.onramp,
+  );
+
+  engineRouter.post(
+    "/order",
+    requireAuth,
+    validate("body", CreateOrderSchema),
+    controller.createOrder,
   );
 
   return {
