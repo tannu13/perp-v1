@@ -73,7 +73,17 @@ export function createEngine(store: TStore) {
       user,
     };
   };
-  return { registerUser, loginUser };
+
+  const onramp = (userId: number, amount: number) => {
+    const user = getUserById(userId);
+    if (!user) {
+      throw new NotFoundError();
+    }
+
+    user.collateral.available += amount;
+    return user.collateral.available;
+  };
+  return { registerUser, loginUser, onramp };
 }
 
 export type TEngine = ReturnType<typeof createEngine>;

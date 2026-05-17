@@ -23,31 +23,7 @@ const controllers = createControllers(engine);
 const routes = createRoutes(controllers);
 
 app.use(routes.auth.authRouter);
-
-// const OnrampSchema = z.object({
-//   amount: z.coerce.number().min(1),
-// });
-// type TOnrampSchema = z.infer<typeof OnrampSchema>;
-// app.post(
-//   "/onramp",
-//   requireAuth,
-//   validate("body", OnrampSchema),
-//   (req: Request, res: Response) => {
-//     const userId = req.userId as number;
-//     const user = getUserById(userId);
-//     if (!user) {
-//       return res.status(404).json({ message: "User not found" });
-//     }
-
-//     const { amount } = req.body as TOnrampSchema;
-//     user.collateral.availabe += amount;
-
-//     return res.status(200).json({
-//       userId,
-//       amount: user.collateral.availabe,
-//     });
-//   },
-// );
+app.use(routes.engine.engineRouter);
 
 const CreateOrderSchema = z.object({
   price: z.coerce.number().positive(),

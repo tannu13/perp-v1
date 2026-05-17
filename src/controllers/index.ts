@@ -1,11 +1,14 @@
 import type { TEngine } from "../services/exchange-engine";
 import authController from "./auth-controller";
+import engineController from "./engine-controller";
 
 export const createControllers = (engine: TEngine) => {
-  const auth = authController(engine);
+  const authC = authController(engine);
+  const engineC = engineController(engine);
   return {
-    signup: auth.signup,
-    signin: auth.signin,
+    signup: authC.signup,
+    signin: authC.signin,
+    onramp: engineC.onramp,
   };
 };
 
