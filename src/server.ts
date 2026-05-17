@@ -1,116 +1,83 @@
-import express, { type Request, type Response } from "express";
+import express, {
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express";
 import { validate } from "./middlewares/validate";
 import z from "zod";
 import * as bcrypt from "bcrypt";
-import { createExchangeStore, type User } from "./store";
+import { createExchangeStore, type TUser } from "./store";
 import { requireAuth } from "./middlewares/requireAuth";
 import { createToken } from "./utils/auth";
+import { createEngine } from "./services/exchange-engine";
+import { createControllers } from "./controllers";
+import { createRoutes } from "./routes";
+import { AppError } from "./errors/app-error";
 
 const app = express();
 app.use(express.json());
 
 const store = createExchangeStore();
+const engine = createEngine(store);
+const controllers = createControllers(engine);
+const routes = createRoutes(controllers);
 
-const UserSchema = z.object({
-  username: z.string(),
-  password: z.string(),
+app.use(routes.auth.authRouter);
+
+// const OnrampSchema = z.object({
+//   amount: z.coerce.number().min(1),
+// });
+// type TOnrampSchema = z.infer<typeof OnrampSchema>;
+// app.post(
+//   "/onramp",
+//   requireAuth,
+//   validate("body", OnrampSchema),
+//   (req: Request, res: Response) => {
+//     const userId = req.userId as number;
+//     const user = getUserById(userId);
+//     if (!user) {
+//       return res.status(404).json({ message: "User not found" });
+//     }
+
+//     const { amount } = req.body as TOnrampSchema;
+//     user.collateral.availabe += amount;
+
+//     return res.status(200).json({
+//       userId,
+//       amount: user.collateral.availabe,
+//     });
+//   },
+// );
+
+const CreateOrderSchema = z.object({
+  price: z.coerce.number().positive(),
+  qty: z.coerce.number().positive(),
+  equity: z.coerce.number().positive(),
+  type: z.enum(["LONG", "SHORT"]),
+  market: z.string().trim().min(1),
 });
-type UserSchema = z.infer<typeof UserSchema>;
+type TCreateOrderSchema = z.infer<typeof CreateOrderSchema>;
 app.post(
-  "/signup",
-  validate("body", UserSchema),
-  async (req: Request, res: Response) => {
-    const { username, password } = req.body as UserSchema;
-
-    // check if username exists, throw
-    const alreadyHasUser = store.users.find(
-      (user) => user.username === username,
-    );
-    if (alreadyHasUser) {
-      return res.status(409).json({ message: "Username already exists" });
-    }
-
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const userId = ++store.lastUserId;
-    const newUser: User = {
-      userId,
-      username,
-      password: hashedPassword,
-      collateral: {
-        // seed some
-        availabe: 100,
-        locked: 0,
-      },
-      orders: [],
-      positions: [],
-    };
-    store.users.push(newUser);
-
-    return res.status(200).json({
-      token: createToken({
-        userId,
-        username,
-      }),
-      userId,
-      username,
-    });
+  "/order",
+  requireAuth,
+  validate("body", CreateOrderSchema),
+  (req: Request, res: Response) => {
+    /**
+     * steps
+     * check user bal, throw if less
+     * order matching (similar to spot)
+     * Settlement would be different to spot, on order being matched,
+     *  fill is generated
+     *  respective positions are opened - long and short both
+     *  balance are locked to the tune of the margin needed to support the levarage the user selected for their resp positions
+     *  order record is created and pushed
+     *
+     * consider margin reqs - isolated and cross
+     * order matching should trigger update on lastTradedPrice on the orderbook for that asset
+     *
+     */
   },
 );
-app.post(
-  "/signin",
-  validate("body", UserSchema),
-  async (req: Request, res: Response) => {
-    const { username, password } = req.body as UserSchema;
-
-    // check if username exists, throw
-    const user = store.users.find((user) => user.username === username);
-    if (!user) {
-      return res.status(400).json({ message: "Invalid credentials" });
-    }
-
-    const passwordMatches = await bcrypt.compare(password, user.password);
-    if (!passwordMatches) {
-      return res.status(400).json({ message: "Invalid credentials" });
-    }
-
-    return res.status(200).json({
-      token: createToken({
-        userId: user.userId,
-        username: user.username,
-      }),
-      userId: user.userId,
-      username: user.username,
-    });
-  },
-);
-app.post("/onramp", requireAuth, (req, res) => {
-  // req.body = transactionId, userId, assetType (USDT, BTC, SOL etc), amount
-  // it is gonna be just add to the user's balance
-  res.status(200).json({
-    message: "Reached",
-  });
-});
-app.post("/offramp", (req, res) => {
-  // maybe - do it at the end
-  // req.body = transactionId, userId, assetType (USDT, BTC, SOL etc), amount
-  // it is gonna be just substract from the user's balance
-});
-app.post("/order", (req, res) => {
-  /**
-   * steps
-   * check user bal, throw if less
-   * order matching (similar to spot)
-   * Settlement would be different to spot, on order being matched,
-   *  fill is generated
-   *  respective positions are opened - long and short both
-   *  balance are locked to the tune of the margin needed to support the levarage the user selected for their resp positions
-   *  order record is created and pushed
-   *
-   * consider margin reqs - isolated and cross
-   * order matching should trigger update on lastTradedPrice on the orderbook for that asset
-   *
-   */
-});
 app.delete("/order", (req, res) => {
   // is it for cancelling bids / asks in the orderbook or cancelling / closing open position or both
   // from the datastructure it feels that cancelling the order adjusts the positions
@@ -147,6 +114,21 @@ async function onPriceUpdateFromBinance(asset: string, price: number) {
 // can the cex v2 project be used to get the spot price for the asset instead of binance,
 // so that when an order matching happens there, the lastTradedPrice changes, that triggers
 // the onPriceUpdateFrom... function via websocket
+
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (err instanceof AppError && err.isOperational) {
+    return res.status(err.statusCode).json({
+      code: err.errorCode,
+      message: err.message,
+    });
+  }
+  console.error(err);
+  return res.status(500).json({
+    code: "INTERNAL_SERVER_ERROR",
+    message:
+      err instanceof Error ? err.message : "Something went wrong on our end.",
+  });
+});
 
 export default app;
 export { app };

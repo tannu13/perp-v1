@@ -1,10 +1,10 @@
-type PositionType = "LONG" | "SHORT";
-type OrderType = "market" | "limit";
-type OrderStatus = "open" | "partially_filled" | "filled" | "cancelled";
+type TPositionType = "LONG" | "SHORT";
+type TOrderType = "market" | "limit";
+type TOrderStatus = "open" | "partially_filled" | "filled" | "cancelled";
 
-type Position = {
+type TPosition = {
   market: string;
-  type: PositionType;
+  type: TPositionType;
   qty: number;
   margin: number;
   liquidationPrice: number;
@@ -12,36 +12,36 @@ type Position = {
   averagePrice: number;
 };
 
-type Collateral = {
-  availabe: number;
+type TCollateral = {
+  available: number;
   locked: number;
 };
 
-type Order = {
+type TOrder = {
   orderId: number;
   market: string;
-  type: PositionType;
+  type: TPositionType;
   qty: number;
   margin: number;
-  orderType: OrderType;
+  orderType: TOrderType;
   price: number;
-  status: OrderStatus;
+  status: TOrderStatus;
 };
-export type User = {
+export type TUser = {
   userId: number;
   username: string;
   password: string;
-  collateral: Collateral;
-  positions: Position[];
-  orders: Order[];
+  collateral: TCollateral;
+  positions: TPosition[];
+  orders: TOrder[];
 };
-const users: User[] = [
+const users: TUser[] = [
   {
     userId: 1,
     username: "harkirat",
     password: "123123",
     collateral: {
-      availabe: 2000,
+      available: 2000,
       locked: 1000,
     },
     positions: [
@@ -100,7 +100,7 @@ const users: User[] = [
     username: "raman",
     password: "123123",
     collateral: {
-      availabe: 2000,
+      available: 2000,
       locked: 2000,
     },
     positions: [
@@ -158,26 +158,26 @@ const users: User[] = [
   },
 ];
 
-type OpenOrder = {
+type TOpenOrder = {
   userId: number;
   qty: number;
   filledQty: number;
   orderId: number;
   createdAt: Date;
 };
-type Bid = {
+type TBid = {
   availableQty: number;
-  openOrders: OpenOrder[];
+  openOrders: TOpenOrder[];
 };
-type Orderbook = {
-  bids: Record<string, Bid>;
-  asks: Record<string, Bid>;
+type TOrderbook = {
+  bids: Record<string, TBid>;
+  asks: Record<string, TBid>;
   lastTradedPrice: number;
   indexPrice: number;
 };
-type Orderbooks = Record<string, Orderbook>;
+type TOrderbooks = Record<string, TOrderbook>;
 
-type Fill = {
+type TFill = {
   maker: number;
   taker: number;
   market: string;
@@ -186,7 +186,7 @@ type Fill = {
   long: number;
   short: number;
 };
-const fills: Fill[] = [
+const fills: TFill[] = [
   {
     maker: 1,
     taker: 2,
@@ -207,25 +207,73 @@ const fills: Fill[] = [
   },
 ];
 
-export type Store = {
-  orderbooks: Orderbooks;
-  users: User[];
-  fills: Fill[];
+export type TStore = {
+  orderbooks: TOrderbooks;
+  users: TUser[];
+  fills: TFill[];
   totalSystemDeposits: number;
   lastUserId: number;
 };
 
-export function createExchangeStore(): Store {
-  const orderbooks: Orderbooks = {
-    SOL: { bids: {}, asks: {}, lastTradedPrice: 90, indexPrice: 90.01 },
-    ETH: { bids: {}, asks: {}, lastTradedPrice: 1900, indexPrice: 1899.9 },
-  };
-  const users: User[] = [];
+const SUPPORTED_ASSETS = [
+  {
+    asset: "SOL",
+    lastTradedPrice: 90,
+    indexPrice: 90.01,
+  },
+  {
+    asset: "ETH",
+    lastTradedPrice: 1900,
+    indexPrice: 1899.9,
+  },
+  {
+    asset: "BTC",
+    lastTradedPrice: 5000,
+    indexPrice: 4998.9,
+  },
+];
+
+export function createExchangeStore(): TStore {
+  const orderbooks: TOrderbooks = {};
+  SUPPORTED_ASSETS.forEach((obj) => {
+    orderbooks[obj.asset] = {
+      bids: {},
+      asks: {},
+      lastTradedPrice: obj.lastTradedPrice,
+      indexPrice: obj.indexPrice,
+    };
+  });
+  const users: TUser[] = [];
   return {
     orderbooks,
-    users: [],
+    users: [
+      {
+        userId: 1,
+        username: "tuser1",
+        password:
+          "$2b$10$0sYC6b1Rhd96R0fhNxGte.k7csXKUTnG4EWoV/F6yit0ZdB0R1Cdi",
+        collateral: {
+          available: 100,
+          locked: 0,
+        },
+        orders: [],
+        positions: [],
+      },
+      {
+        userId: 2,
+        username: "tuser2",
+        password:
+          "$2b$10$UMWWSKrdbHw0Cory4VGYMuxi2obssA1e2SoOlefGUBBnuREGnvl5y",
+        collateral: {
+          available: 100,
+          locked: 0,
+        },
+        orders: [],
+        positions: [],
+      },
+    ],
     fills: [],
     totalSystemDeposits: 0,
-    lastUserId: 0,
+    lastUserId: 2,
   };
 }
