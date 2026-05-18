@@ -1,8 +1,8 @@
-type TPositionType = "LONG" | "SHORT";
-type TOrderType = "market" | "limit";
-type TOrderStatus = "open" | "partially_filled" | "filled" | "cancelled";
+export type TPositionType = "LONG" | "SHORT";
+export type TOrderType = "market" | "limit";
+export type TOrderStatus = "open" | "partially_filled" | "filled" | "cancelled";
 
-type TPosition = {
+export type TPosition = {
   market: string;
   type: TPositionType;
   qty: number;
@@ -17,7 +17,7 @@ type TCollateral = {
   locked: number;
 };
 
-type TOrder = {
+export type TOrder = {
   orderId: number;
   market: string;
   type: TPositionType;
@@ -158,7 +158,7 @@ const users: TUser[] = [
   },
 ];
 
-type TOpenOrder = {
+export type TOpenOrder = {
   userId: number;
   qty: number;
   filledQty: number;
@@ -169,7 +169,7 @@ type TBid = {
   availableQty: number;
   openOrders: TOpenOrder[];
 };
-type TOrderbook = {
+export type TOrderbook = {
   bids: Record<string, TBid>;
   asks: Record<string, TBid>;
   lastTradedPrice: number;
@@ -178,7 +178,7 @@ type TOrderbook = {
 };
 type TOrderbooks = Record<string, TOrderbook>;
 
-type TFill = {
+export type TFill = {
   maker: number;
   taker: number;
   market: string;

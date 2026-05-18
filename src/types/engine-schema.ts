@@ -5,12 +5,23 @@ export const OnrampSchema = z.object({
 });
 export type TOnrampSchema = z.infer<typeof OnrampSchema>;
 
-export const CreateOrderSchema = z.object({
-  price: z.coerce.number().positive(),
-  qty: z.coerce.number().positive(),
-  equity: z.coerce.number().positive(),
-  type: z.enum(["LONG", "SHORT"]),
-  market: z.string().trim().min(1),
-  orderType: z.enum(["market", "limit"]),
-});
+export const CreateOrderSchema = z.discriminatedUnion("orderType", [
+  z.object({
+    orderType: z.literal("limit"),
+    price: z.coerce.number().positive(),
+    qty: z.coerce.number().positive(),
+    equity: z.coerce.number().positive(),
+    type: z.enum(["LONG", "SHORT"]),
+    market: z.string().trim().min(1),
+  }),
+  z.object({
+    orderType: z.literal("market"),
+    price: z.null().optional(),
+    qty: z.coerce.number().positive(),
+    equity: z.coerce.number().positive(),
+    type: z.enum(["LONG", "SHORT"]),
+    market: z.string().trim().min(1),
+  }),
+]);
+
 export type TCreateOrderSchema = z.infer<typeof CreateOrderSchema>;
