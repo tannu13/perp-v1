@@ -1159,6 +1159,7 @@ export function createEngine(store: TStore) {
       }
     }
 
+    console.dir(store, { depth: 10 });
     if (res !== null) {
       return {
         orderId: order.orderId,
@@ -1169,7 +1170,7 @@ export function createEngine(store: TStore) {
       };
     }
 
-    console.dir(store, { depth: 10 });
+    return null;
   };
 
   const placeOrder = (userId: number, payload: TCreateOrderSchema) => {
@@ -1277,7 +1278,7 @@ export function createEngine(store: TStore) {
     });
     user.orders.push(order);
 
-    matchOrder(order, orderbook, user);
+    return matchOrder(order, orderbook, user);
 
     /**
      * steps

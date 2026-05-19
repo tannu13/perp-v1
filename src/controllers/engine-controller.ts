@@ -16,12 +16,11 @@ const engineController = (engine: TEngine) => {
 
   const createOrder = (req: Request, res: Response) => {
     const userId = req.userId as number;
-    const { price, qty, equity, type, market, orderType } =
-      req.body as TCreateOrderSchema;
-    console.log({ price, qty, equity, type, market, orderType });
-    engine.placeOrder(userId, { price, qty, equity, type, market, orderType });
+    const payload = req.body as TCreateOrderSchema;
+    // console.log({ price, qty, equity, type, market, orderType });
+    const response = engine.placeOrder(userId, payload);
 
-    return res.status(201).json({ price, qty, equity, type, market });
+    return res.status(201).json(response);
   };
 
   return {
