@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "bun",
+      "request": "launch",
+      "name": "Debug Bun Server",
+      // This tells Bun to run your dev script with the debugger attached
+      "runtimeArgs": ["run", "--watch", "src/index.ts"],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}
