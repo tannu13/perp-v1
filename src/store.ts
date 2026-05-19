@@ -222,7 +222,7 @@ const SUPPORTED_ASSETS = {
     asset: "SOL",
     lastTradedPrice: 90,
     indexPrice: 85,
-    allowedLeverage: 10,
+    allowedLeverage: 30,
   },
   ETH: {
     asset: "ETH",
@@ -259,7 +259,7 @@ export function createExchangeStore(): TStore {
         password:
           "$2b$10$0sYC6b1Rhd96R0fhNxGte.k7csXKUTnG4EWoV/F6yit0ZdB0R1Cdi",
         collateral: {
-          available: 100,
+          available: 10000,
           locked: 0,
         },
         orders: [],
@@ -271,7 +271,31 @@ export function createExchangeStore(): TStore {
         password:
           "$2b$10$UMWWSKrdbHw0Cory4VGYMuxi2obssA1e2SoOlefGUBBnuREGnvl5y",
         collateral: {
-          available: 100,
+          available: 10000,
+          locked: 0,
+        },
+        orders: [],
+        positions: [],
+      },
+      {
+        userId: 3,
+        username: "tuser3",
+        password:
+          "$2b$10$.otorzN4C7zIxhS7AL1gnOx8C1B8izsWq/XGzdT62vcNdh3iS7AWS",
+        collateral: {
+          available: 10000,
+          locked: 0,
+        },
+        orders: [],
+        positions: [],
+      },
+      {
+        userId: 4,
+        username: "tuser4",
+        password:
+          "$2b$10$LkVSdxMsg/vPgeeyIyUQS.GaxqZ6vyF8oIDhdETVS047F6CnAtXvy",
+        collateral: {
+          available: 10000,
           locked: 0,
         },
         orders: [],
@@ -280,7 +304,7 @@ export function createExchangeStore(): TStore {
     ],
     fills: [],
     totalSystemDeposits: 0,
-    lastUserId: 2,
+    lastUserId: 4,
     lastOrderId: 0,
   };
 }

@@ -205,9 +205,15 @@ export function createEngine(store: TStore) {
     return fill;
   };
 
-  const getMarketPosition = (positions: TPosition[], market: string) => {
-    const position = positions.find((pos) => pos.market === market);
-    return !position ? null : position;
+  const getRoudedNumber = (numberToRound: number) => {
+    return +numberToRound.toFixed(2);
+  };
+
+  const getUserMarketPosition = (positions: TPosition[], market: string) => {
+    const positionIndex = positions.findIndex((pos) => pos.market === market);
+    return positionIndex === -1
+      ? null
+      : { positionIndex, position: positions[positionIndex]! };
   };
 
   const calculateRelativeMargin = (
@@ -215,7 +221,7 @@ export function createEngine(store: TStore) {
     totalQty: number,
     filledQty: number,
   ) => {
-    return (totalMargin / totalQty) * filledQty;
+    return getRoudedNumber((totalMargin / totalQty) * filledQty);
   };
 
   type TPriceData = { qty: number; price: number };
@@ -228,7 +234,7 @@ export function createEngine(store: TStore) {
     const totalPrice = pastTotal + newTotal;
     const totalQty = pastData.qty + newData.qty;
 
-    return +(totalPrice / totalQty).toFixed(2);
+    return getRoudedNumber(totalPrice / totalQty);
   };
 
   const calculateLiquidationPrice = ({
@@ -258,20 +264,21 @@ export function createEngine(store: TStore) {
     const maxAllowedLossPerUnit = maxAllowedLoss / qty;
 
     return type === "LONG"
-      ? averagePrice - maxAllowedLossPerUnit
-      : averagePrice + maxAllowedLossPerUnit;
+      ? getRoudedNumber(averagePrice - maxAllowedLossPerUnit)
+      : getRoudedNumber(averagePrice + maxAllowedLossPerUnit);
   };
   const createPosition = (
     user: TUser,
     payload: Omit<TPosition, "liquidationPrice">,
+    lastTradedPrice: number,
   ) => {
     // { market: "SOL", type: "LONG", qty: 10, margin: 500, liquidationPrice: 80, averagePrice: 90 },
     // one market can have only one entry in positions - this is called One-Way Position Netting
 
     const { market, type, qty, margin, averagePrice } = payload;
 
-    const existingPosition = getMarketPosition(user.positions, market);
-    if (!existingPosition) {
+    const existingPositionData = getUserMarketPosition(user.positions, market);
+    if (!existingPositionData) {
       const liquidationPrice = calculateLiquidationPrice({
         margin,
         qty,
@@ -283,14 +290,83 @@ export function createEngine(store: TStore) {
       return newPosition;
     } else {
       // existingPosition exists
-      // td:: here calcs needs to do done for one-way position netting explained at the start of this function. margin would be added to the existing.
-      const newAveragePrice = calculateWeightedAveragePrice(
-        { qty: existingPosition.qty, price: existingPosition.averagePrice },
-        { qty, price: averagePrice },
-      );
-      existingPosition.qty += qty;
-      existingPosition.margin += margin;
-      existingPosition.averagePrice = newAveragePrice;
+
+      const { positionIndex, position: existingPosition } =
+        existingPositionData;
+
+      if (existingPosition.type !== type) {
+        // existingPosition.type was the opposite of the new incoming type, so this is a candidate for one-way position netting
+        const updatedQuantity = existingPosition.qty - qty;
+        const absUpdatedQuantity = Math.abs(updatedQuantity);
+        const newAveragePrice = calculateWeightedAveragePrice(
+          {
+            qty: existingPosition.qty,
+            price: existingPosition.averagePrice,
+          },
+          { qty: absUpdatedQuantity, price: averagePrice },
+        );
+
+        const currentTotalPrice = lastTradedPrice * qty;
+        const newTotalPrice = newAveragePrice * qty;
+        let pnLAfterNetting =
+          existingPosition.type === "LONG"
+            ? currentTotalPrice - newTotalPrice
+            : newTotalPrice - currentTotalPrice;
+        // ^ when long, the lastTradedPrice should've moved up if profit and down if loss. so keeping it FIRST would make the pnL that, either +ve for profit or -ve for loss. whereas if short, the lastTradedPrice should've moved down if profit and up if loss. so keeping it SECOND would make the pnL that, either +ve for profit or -ve for loss.
+
+        let marginNeededAfterNetting: number | false = false;
+        if (updatedQuantity === 0) {
+          marginNeededAfterNetting = existingPosition.margin;
+
+          // remove the existingPosition
+          user.positions.splice(positionIndex, 1);
+        } else if (updatedQuantity > 0) {
+          // existingPosition had greater qty
+
+          // less qty was settled than what the user has open, so relatively deduct locked margin
+          marginNeededAfterNetting = calculateRelativeMargin(
+            existingPosition.margin,
+            existingPosition.qty,
+            absUpdatedQuantity,
+          );
+        } else if (updatedQuantity < 0) {
+          // new qty is more, so switch types, i.e. LONG becomes SHORT or SHORT becomes LONG
+          existingPosition.type = type;
+
+          marginNeededAfterNetting = calculateRelativeMargin(
+            margin, // <- margin should not be 0 in this case as i have a validation for it in placeOrder identifying this as a risk increasing order and throwing
+            qty,
+            absUpdatedQuantity,
+          );
+        }
+        if (
+          marginNeededAfterNetting !== false &&
+          typeof marginNeededAfterNetting === "number"
+        ) {
+          // td:: seems, this user balance update would correctly only work in case updatedQuantity === 0. think through other cases
+          user.collateral.available +=
+            pnLAfterNetting + marginNeededAfterNetting;
+          user.collateral.locked -= marginNeededAfterNetting;
+          existingPosition.margin = marginNeededAfterNetting;
+        }
+
+        existingPosition.averagePrice = newAveragePrice;
+        existingPosition.qty = absUpdatedQuantity;
+        existingPosition.pnL = pnLAfterNetting;
+      } else {
+        const updatedQuantity = existingPosition.qty + qty;
+        const newAveragePrice = calculateWeightedAveragePrice(
+          {
+            qty: existingPosition.qty,
+            price: existingPosition.averagePrice,
+          },
+          { qty: updatedQuantity, price: averagePrice },
+        );
+        existingPosition.averagePrice = newAveragePrice;
+        existingPosition.qty = updatedQuantity;
+        existingPosition.margin += margin;
+      }
+
       existingPosition.liquidationPrice = calculateLiquidationPrice({
         margin: existingPosition.margin,
         qty: existingPosition.qty,
@@ -299,6 +375,31 @@ export function createEngine(store: TStore) {
       });
 
       return existingPosition;
+    }
+  };
+
+  const updateUnrealisedPnLForAllUsers = (
+    lastTradedPrice: number,
+    market: string,
+  ) => {
+    const usersLen = store.users.length;
+    for (let i = 0; i < usersLen; i++) {
+      const user = store.users[i]!;
+
+      const userMarketPosition = user.positions.find(
+        (p) => p.market === market,
+      );
+      if (!userMarketPosition) continue;
+
+      // { market: "SOL", type: "LONG", qty: 10, margin: 500, liquidationPrice: 80, averagePrice: 90 },
+
+      const pnL =
+        userMarketPosition.type === "LONG"
+          ? (lastTradedPrice - userMarketPosition.averagePrice) *
+            userMarketPosition.qty
+          : (userMarketPosition.averagePrice - lastTradedPrice) *
+            userMarketPosition.qty;
+      userMarketPosition.pnL = getRoudedNumber(pnL);
     }
   };
 
@@ -320,7 +421,7 @@ export function createEngine(store: TStore) {
     ) {
       const asks = orderbook.asks[`${bestNextPrice}`]!;
       if (asks.availableQty <= 0) {
-        // td:: maybe delete this entry, though this seems an edge case as this might not happen. i'll be removing this ask when i reduce the availableQty and check if it is less than equal to 0. check back after the implementation
+        // should not occur i think, 'cause i remove the empty prices
         bestNextPrice = getNextBestAskPrice(orderbook.asks, bestNextPrice);
         continue;
       }
@@ -340,6 +441,8 @@ export function createEngine(store: TStore) {
           long: userForCurrentOrder.userId,
           short: restingOpenOrder.userId,
         });
+
+        orderbook.lastTradedPrice = bestNextPrice;
 
         const userOfRestingOpenOrder = getUserById(restingOpenOrder.userId)!;
         const { order: userRestingOrder } = getUserOrderById(
@@ -410,13 +513,17 @@ export function createEngine(store: TStore) {
           userRestingOrder.qty,
           fill.qty,
         );
-        createPosition(userOfRestingOpenOrder, {
-          market: userRestingOrder.market,
-          type: userRestingOrder.type,
-          qty: fill.qty,
-          margin: relativeMargin,
-          averagePrice: bestNextPrice,
-        });
+        createPosition(
+          userOfRestingOpenOrder,
+          {
+            market: userRestingOrder.market,
+            type: userRestingOrder.type,
+            qty: fill.qty,
+            margin: relativeMargin,
+            averagePrice: bestNextPrice,
+          },
+          orderbook.lastTradedPrice,
+        );
 
         if (shouldBreak) break;
 
@@ -435,13 +542,22 @@ export function createEngine(store: TStore) {
         currentOrder.qty,
         filledQtyForCurrentOrder,
       );
-      createPosition(userForCurrentOrder, {
-        market: currentOrder.market,
-        type: currentOrder.type,
-        qty: filledQtyForCurrentOrder,
-        margin: relativeMargin,
-        averagePrice: averagePriceForFilledQtyOfCurrentOrder,
-      });
+      createPosition(
+        userForCurrentOrder,
+        {
+          market: currentOrder.market,
+          type: currentOrder.type,
+          qty: filledQtyForCurrentOrder,
+          margin: relativeMargin,
+          averagePrice: averagePriceForFilledQtyOfCurrentOrder,
+        },
+        orderbook.lastTradedPrice,
+      );
+
+      updateUnrealisedPnLForAllUsers(
+        orderbook.lastTradedPrice,
+        currentOrder.market,
+      );
     }
 
     if (remainingQty > 0) {
@@ -469,23 +585,212 @@ export function createEngine(store: TStore) {
     }
   };
 
+  const matchLimitShortOrder = (
+    currentOrder: TOrder,
+    orderbook: TOrderbook,
+    userForCurrentOrder: TUser,
+  ) => {
+    let bestNextPrice = getNextBestBidPrice(orderbook.bids);
+    let remainingQty = currentOrder.qty;
+    // for creating an open order at the end if whole order was not filled
+    let filledQtyForCurrentOrder = 0;
+    // for position's average price
+    let totalPriceForCurrentOrder = 0;
+    while (
+      remainingQty > 0 &&
+      bestNextPrice &&
+      bestNextPrice >= currentOrder.price
+    ) {
+      const bids = orderbook.bids[`${bestNextPrice}`]!;
+      if (bids.availableQty <= 0) {
+        // should not occur i think, 'cause i remove the empty prices
+        bestNextPrice = getNextBestBidPrice(orderbook.bids, bestNextPrice);
+        continue;
+      }
+
+      let firstOrderData = getFirstCreatedOrder(bids.openOrders);
+      while (firstOrderData) {
+        let shouldBreak = false;
+        const { orderIndex: restingOpenOrderIndex, order: restingOpenOrder } =
+          firstOrderData;
+        const availableQty = restingOpenOrder.qty - restingOpenOrder.filledQty;
+        const fill = createFill({
+          maker: restingOpenOrder.userId,
+          taker: userForCurrentOrder.userId,
+          market: currentOrder.market,
+          qty: 0, // <- will update it later in the conditionals
+          price: bestNextPrice,
+          long: restingOpenOrder.userId,
+          short: userForCurrentOrder.userId,
+        });
+
+        orderbook.lastTradedPrice = bestNextPrice;
+
+        const userOfRestingOpenOrder = getUserById(restingOpenOrder.userId)!;
+        const { order: userRestingOrder } = getUserOrderById(
+          userOfRestingOpenOrder,
+          restingOpenOrder.orderId,
+        );
+
+        if (availableQty > remainingQty) {
+          // the current order can be filled - restingOrder is partially filled
+          fill.qty = remainingQty;
+          bids.availableQty -= remainingQty;
+
+          filledQtyForCurrentOrder += remainingQty;
+          totalPriceForCurrentOrder += bestNextPrice * remainingQty;
+          currentOrder.status = "filled";
+
+          restingOpenOrder.filledQty += remainingQty;
+
+          userRestingOrder.status = "partially_filled";
+
+          remainingQty = 0;
+          shouldBreak = true;
+        } else if (availableQty === remainingQty) {
+          // the current order can be filled - restingOrder is filled
+          fill.qty = remainingQty;
+          bids.availableQty -= remainingQty;
+
+          filledQtyForCurrentOrder += remainingQty;
+          totalPriceForCurrentOrder += bestNextPrice * remainingQty;
+          currentOrder.status = "filled";
+
+          restingOpenOrder.filledQty += remainingQty;
+
+          userRestingOrder.status = "filled";
+
+          // as the resting open order is filled, splice it out
+          bids.openOrders.splice(restingOpenOrderIndex, 1);
+          if (bids.availableQty <= 0) {
+            delete orderbook.bids[`${bestNextPrice}`];
+          }
+
+          remainingQty = 0;
+          shouldBreak = true;
+        } else {
+          // availableQty < remainingQty
+          // the current order can be partially filled - restingOrder is filled
+          remainingQty -= availableQty;
+          fill.qty = availableQty;
+          bids.availableQty -= availableQty;
+
+          filledQtyForCurrentOrder += availableQty;
+          totalPriceForCurrentOrder += bestNextPrice * availableQty;
+          currentOrder.status = "partially_filled";
+
+          restingOpenOrder.filledQty += availableQty;
+
+          userRestingOrder.status = "filled";
+
+          bids.openOrders.splice(restingOpenOrderIndex, 1);
+          if (bids.availableQty <= 0) {
+            delete orderbook.bids[`${bestNextPrice}`];
+          }
+        }
+
+        // create positions for the user whose open order got matched
+        const relativeMargin = calculateRelativeMargin(
+          userRestingOrder.margin,
+          userRestingOrder.qty,
+          fill.qty,
+        );
+        createPosition(
+          userOfRestingOpenOrder,
+          {
+            market: userRestingOrder.market,
+            type: userRestingOrder.type,
+            qty: fill.qty,
+            margin: relativeMargin,
+            averagePrice: bestNextPrice,
+          },
+          orderbook.lastTradedPrice,
+        );
+
+        if (shouldBreak) break;
+
+        firstOrderData = getFirstCreatedOrder(bids.openOrders);
+      }
+
+      bestNextPrice = getNextBestBidPrice(orderbook.bids, bestNextPrice);
+    }
+
+    if (filledQtyForCurrentOrder > 0) {
+      // create position for the current order user as they've got some / all matched
+      const averagePriceForFilledQtyOfCurrentOrder =
+        totalPriceForCurrentOrder / filledQtyForCurrentOrder;
+      const relativeMargin = calculateRelativeMargin(
+        currentOrder.margin,
+        currentOrder.qty,
+        filledQtyForCurrentOrder,
+      );
+      createPosition(
+        userForCurrentOrder,
+        {
+          market: currentOrder.market,
+          type: currentOrder.type,
+          qty: filledQtyForCurrentOrder,
+          margin: relativeMargin,
+          averagePrice: averagePriceForFilledQtyOfCurrentOrder,
+        },
+        orderbook.lastTradedPrice,
+      );
+
+      updateUnrealisedPnLForAllUsers(
+        orderbook.lastTradedPrice,
+        currentOrder.market,
+      );
+    }
+
+    if (remainingQty > 0) {
+      // add an open order for this user for the currentOrder.price in the bids
+      const newOpenOrder: TOpenOrder = {
+        userId: userForCurrentOrder.userId,
+        qty: currentOrder.qty,
+        filledQty: filledQtyForCurrentOrder,
+        orderId: currentOrder.orderId,
+        createdAt: new Date(),
+      };
+
+      const asks = orderbook.asks[`${currentOrder.price}`];
+      const additionalAvailableQty =
+        currentOrder.qty - filledQtyForCurrentOrder;
+      if (!asks) {
+        orderbook.asks[`${currentOrder.price}`] = {
+          availableQty: additionalAvailableQty,
+          openOrders: [newOpenOrder],
+        };
+      } else {
+        asks.availableQty += additionalAvailableQty;
+        asks.openOrders.push(newOpenOrder);
+      }
+    }
+  };
+
   // td:: ask if passing user ids around so that fills can be created is okay or should i be getting the open orders only from the matcher (and probably order indexes also to splice later) and do the updates outside
   const matchOrder = (order: TOrder, orderbook: TOrderbook, user: TUser) => {
     if (order.orderType === "limit") {
       if (order.type === "LONG") {
         matchLimitLongOrder(order, orderbook, user);
       } else if (order.type === "SHORT") {
-        // td:: start here
-        // matchLimitShortOrder(order, orderbook, user);
+        matchLimitShortOrder(order, orderbook, user);
+      }
+    } else if (order.orderType === "market") {
+      if (order.type === "LONG") {
+        // matchMarketLongOrder(order, orderbook, user);
+      } else if (order.type === "SHORT") {
+        // matchMarketShortOrder(order, orderbook, user);
       }
     }
+
+    console.dir(store, { depth: 10 });
   };
 
   const placeOrder = (userId: number, payload: TCreateOrderSchema) => {
     const { price, qty, equity, type, market, orderType } = payload;
 
-    // changing equity to margin
-    const margin = equity;
+    // changing equity to margin as it clicks more
+    let margin = equity;
 
     const orderbook = store.orderbooks[market];
     if (!orderbook) {
@@ -493,7 +798,64 @@ export function createEngine(store: TStore) {
     }
 
     const user = getUserById(userId)!;
-    if (user.collateral.available < equity) {
+    const existingPositionData = getUserMarketPosition(user.positions, market);
+    let isRiskReducingOrder = false;
+    if (!margin) {
+      if (!existingPositionData) {
+        throw new InvalidRequestError(
+          `Margin required as there is no open position for market: ${market}`,
+        );
+      } else {
+        if (
+          existingPositionData.position.type === type ||
+          existingPositionData.position.qty <
+            qty - existingPositionData.position.qty
+        ) {
+          throw new InvalidRequestError(
+            `Margin required as this is a risk increasing order for market: ${market}`,
+          );
+        }
+
+        // reached here, means that this is a risk reducing order, i.e. it is an opposite side order to the existing one && the new qty is less than or equal to the final qty that'll remain, i.e.
+        // qty = 50, existingPositionData.position.qty = 40 - in opposite side trade, final qty = 10
+        // qty = 10, existingPositionData.position.qty = 40 - in opposite side trade, final qty = 30
+        //  both the above final qty are less the the existing pos qty, so it is a risk reducing order
+        //
+        // qty = 90, existingPositionData.position.qty = 40 - in opposite side trade, final qty = 50
+        // this is not a risk reducing order and in this case it wud've been caught above
+        // figure out how much is the risk gonna be reduced by or what could be the opposite margin
+        // making margin 0 as it is not required.
+        isRiskReducingOrder = true;
+        margin = 0;
+
+        // if (existingPositionData.position.qty === qty) {
+        //   margin = existingPositionData.position.margin;
+        // } else {
+        //   // existingPositionData.position.qty > qty
+        //   const qtyLeftAfter = existingPositionData.position.qty - qty;
+        //   margin =
+        //     (existingPositionData.position.margin /
+        //       existingPositionData.position.qty) *
+        //     qtyLeftAfter;
+        // }
+      }
+    } else if (existingPositionData) {
+      if (
+        existingPositionData.position.type !== type &&
+        existingPositionData.position.qty >=
+          qty - existingPositionData.position.qty
+      ) {
+        // reached here, means that this is a risk reducing order, i.e. it is an opposite side order to the existing one && the new qty is more than or equal to existingPosition's qty
+        // figure out how much is the risk gonna be reduced by or what could be the opposite margin
+        isRiskReducingOrder = true;
+        margin = 0;
+      }
+    }
+
+    // margin should've been defined by now
+    // margin = margin!;
+
+    if (user.collateral.available < margin) {
       throw new InvalidRequestError(`User does not have available margin`);
     }
 
@@ -509,9 +871,14 @@ export function createEngine(store: TStore) {
       throw new InvalidRequestError(`There are no matches available`);
     }
     // verify if the margin given is within allowed range for the market
-    const leverage = (entryPrice * qty) / margin;
+    const leverage = isRiskReducingOrder ? 0 : (entryPrice * qty) / margin;
     if (orderbook.allowedLeverage < leverage) {
       throw new InvalidRequestError(`Leverage not supported`);
+    }
+
+    if (!isRiskReducingOrder && margin > 0) {
+      user.collateral.available -= margin;
+      user.collateral.locked += margin;
     }
 
     const order = createOrder({
@@ -524,12 +891,7 @@ export function createEngine(store: TStore) {
     });
     user.orders.push(order);
 
-    // td:: order matching logic
     matchOrder(order, orderbook, user);
-
-    console.dir(store.users, { depth: 5 });
-
-    let remainingQty = qty;
 
     /**
      * steps
@@ -545,6 +907,9 @@ export function createEngine(store: TStore) {
      * order matching should trigger update on lastTradedPrice on the orderbook for that asset
      *
      */
+  };
+  const cancelOrder = () => {
+    // td:: if a risk reducing order was placed earlier, that'd not have the margin required for that as it was identified as risk reducing. but now if the user is cancelling the order that was supposed to be the earlier one with risk. so that should be considered. if that is being cancelled. waaaaiiiiiiiiit, the order isn't cancelled, the position is squared off. this endpoint is though specifically to cancel an order which is not yet position-ized, i.e. not yet matched and thus position is not yet created. so it should be straigt-forward
   };
   return { registerUser, loginUser, onramp, placeOrder };
 }
